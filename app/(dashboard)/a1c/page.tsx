@@ -12,7 +12,7 @@ export default function A1cPage() {
     <>
       <PageHeader
         eyebrow="A1c Snapshot"
-        title="Estimated A1c &amp; Time-in-Range"
+        title="Estimated A1c & Time-in-Range"
         description="A reading of your last 30 days of glucose data using the ADAG formula. Logging more readings (or importing from your CGM) sharpens the estimate."
       />
       <DashboardBar

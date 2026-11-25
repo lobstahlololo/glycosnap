@@ -1,14 +1,14 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   images: {
     unoptimized: true,
   },
-  // Allow photo-sized base64 payloads through server actions (HEIC fallback path).
-  serverActions: {
-    bodySizeLimit: "15mb",
+  experimental: {
+    // Allow photo-sized base64 payloads through server actions (HEIC fallback path).
+    // In Next 16 this option lives under `experimental`; a top-level key is ignored.
+    serverActions: {
+      bodySizeLimit: "15mb",
+    },
   },
 }
 

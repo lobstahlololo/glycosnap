@@ -60,8 +60,8 @@ export function BloodSugarChart({
 
     const meals_pts: ChartPoint[] = []
     for (const meal of meals) {
-      const mt = parseMealTime(meal.time)
-      if (mt) {
+      const mt = meal.timestamp ? new Date(meal.timestamp) : parseMealTime(meal.time)
+      if (mt && !Number.isNaN(mt.getTime())) {
         meals_pts.push({
           label: meal.time,
           value: 0,
@@ -80,8 +80,8 @@ export function BloodSugarChart({
       return { chartData: [] as ChartPoint[], yMin: 40, yMax: 250, mealMarkers: [] as ChartPoint[] }
     }
 
-    const minTime = Math.min(...allTimes)
-    const maxTime = Math.max(...allTimes)
+
+
 
     return {
       chartData: points,

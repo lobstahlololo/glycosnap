@@ -100,11 +100,19 @@ export function DeviceSync({
       return
     }
     setImportStatus({
-      source: result.source ?? "CSV",
+      source:
+        result.source && result.source !== "Generic CGM/meter"
+          ? result.source
+          : (DEVICES.find((d) => d.id === activeDevice)?.name ?? result.source ?? "CSV"),
       count: result.readings.length,
       skipped: result.skipped ?? 0,
     })
-    onImport(result.readings, result.source ?? "CSV")
+    onImport(
+      result.readings,
+      result.source && result.source !== "Generic CGM/meter"
+        ? result.source
+        : (DEVICES.find((d) => d.id === activeDevice)?.name ?? result.source ?? "CSV"),
+    )
   }
 
   function triggerCsvUpload(deviceId: string) {

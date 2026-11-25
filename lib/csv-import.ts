@@ -10,6 +10,10 @@ export type CsvImportResult = {
   skipped?: number
 }
 
+function stripBom(value: string): string {
+  return value.replace(/^\uFEFF/, "")
+}
+
 /** Best-effort timestamp parser — handles ISO strings, US format, etc. */
 function parseTimestamp(s: string): Date | null {
   if (!s) return null
@@ -40,15 +44,45 @@ function parseTimestamp(s: string): Date | null {
 
 function parseNumber(s: string): number | null {
   if (!s) return null
-  const cleaned = s.replace(/[^\d.\-]/g, "")
+  const cleaned = s.replace(/[^\d.-]/g, "")
+  if (!cleaned) return null
   const n = parseFloat(cleaned)
   return isNaN(n) ? null : n
 }
 
 /**
- * Parse a CSV exported from Dexcom Clarity, LibreView, Accu-Chek, or any
- * generic CGM/meter application. Tries to detect the time and value columns
- * from header keywords.
+ * Split a CSV row on `delimiter`, honoring double-quoted fields (including
+ * escaped `""` quotes). CGM exports routinely quote device and patient names.
+ */
+function splitCsvLine(line: string, delimiter: string): string[] {
+  const out: string[] = []
+  let current = ""
+  let inQuotes = false
+
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]
+    if (char === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"'
+        i++
+      } else {
+        inQuotes = !inQuotes
+      }
+    } else if (char === delimiter && !inQuotes) {
+      out.push(current)
+      current = ""
+    } else {
+      current += char
+    }
+  }
+  out.push(current)
+  return out
+}
+
+/**
+ * Parse a CSV exported from Dexcom Clarity, LibreView, Accu-Chek, OneTouch, or
+ * any generic CGM/meter application. Handles quoted fields, BOM-prefixed
+ * headers, combined timestamp columns, and separate date + time columns.
  */
 export function parseCgmCsv(text: string): CsvImportResult {
   if (!text || text.trim().length === 0) {
@@ -60,22 +94,40 @@ export function parseCgmCsv(text: string): CsvImportResult {
     return { ok: false, error: "CSV needs at least 2 rows (header + data)" }
   }
 
-  const headerRaw = lines[0]
-  const delimiter = headerRaw.includes("\t") ? "\t" : ","
-  const headers = headerRaw.split(delimiter).map((h) => h.trim().toLowerCase())
+  const headerRaw = stripBom(lines[0])
+  const delimiter = headerRaw.includes("\t")
+    ? "\t"
+    : headerRaw.includes(";") && !headerRaw.includes(",")
+      ? ";"
+      : ","
+  const headers = splitCsvLine(headerRaw, delimiter).map((h) => stripBom(h).trim().toLowerCase())
 
-  // Match time column
-  const timeIdx = headers.findIndex((h) =>
-    /^(date|time|datetime|timestamp|device time)$/i.test(h),
+  // Combined timestamp column: Dexcom "Timestamp (YYYY-MM-DDThh:mm:ss)",
+  // LibreView "Device Timestamp", generic "Date/Time", "datetime".
+  const timestampIdx = headers.findIndex((h) =>
+    /^(device\s+)?timestamp\b|^datetime$|^date\s*[/ ]\s*time$/.test(h),
   )
-  // Match glucose column — accept things like "glucose value", "historic glucose mg/dl", "reading"
-  const valueIdx = headers.findIndex(
-    (h) =>
-      /(glucose|reading|bg|cgm|value)/i.test(h) &&
-      !/(event|trend|delta|sensor)/i.test(h),
-  )
+  // Separate date + time columns: OneTouch "Date","Time" etc.
+  const dateIdx = headers.findIndex((h) => /^(device\s+)?date$/.test(h))
+  const timeIdx = headers.findIndex((h) => /^(device\s+)?time$/.test(h))
 
-  if (timeIdx < 0 || valueIdx < 0) {
+  // Match glucose columns — accept "Glucose Value (mg/dL)",
+  // "Historic Glucose mg/dL", "Scan Glucose", "Reading", etc. LibreView
+  // splits historic and scan readings across two columns, so keep all of
+  // them and use the first one that has a value on each row.
+  const valueIdxs = headers
+    .map((h, index) => ({ h, index }))
+    .filter(
+      ({ h }) =>
+        /(glucose|reading|bg|cgm|value)/i.test(h) &&
+        !/(event|trend|delta|sensor|calibration|insulin|carbs|notes?)/i.test(h),
+    )
+    .map(({ index }) => index)
+
+  const validTimestampSource =
+    timestampIdx >= 0 || (dateIdx >= 0 && timeIdx >= 0) || dateIdx >= 0
+
+  if (!validTimestampSource || valueIdxs.length === 0) {
     return {
       ok: false,
       error:
@@ -84,23 +136,38 @@ export function parseCgmCsv(text: string): CsvImportResult {
   }
 
   const readings: BloodSugarReading[] = []
+  const isMmol = headers.some((h) => /mmol/i.test(h))
   let skipped = 0
 
   for (let i = 1; i < lines.length; i++) {
-    const cols = lines[i].split(delimiter)
-    if (cols.length <= Math.max(timeIdx, valueIdx)) {
+    const cols = splitCsvLine(lines[i], delimiter).map((c) => c.trim())
+    const requiredIdx = Math.max(timestampIdx, dateIdx, timeIdx, ...valueIdxs)
+    if (cols.length <= requiredIdx) {
       skipped++
       continue
     }
-    const t = parseTimestamp(cols[timeIdx].trim())
-    let v = parseNumber(cols[valueIdx])
+
+    let t: Date | null = null
+    if (timestampIdx >= 0) {
+      t = parseTimestamp(cols[timestampIdx])
+    } else if (dateIdx >= 0) {
+      t = parseTimestamp(
+        timeIdx >= 0 ? `${cols[dateIdx]} ${cols[timeIdx]}` : cols[dateIdx],
+      )
+    }
+
+    let v: number | null = null
+    for (const idx of valueIdxs) {
+      v = parseNumber(cols[idx] ?? "")
+      if (v !== null) break
+    }
     if (!t || v === null) {
       skipped++
       continue
     }
 
-    // Convert mmol/L to mg/dL if needed (header hint targeting mmol/L)
-    const isMmol = headers.some((h) => /mmol/i.test(h))
+    // Convert mmol/L to mg/dL when the header says the column is mmol/L
+    // (values below 40 are plainly not mg/dL).
     if (isMmol && v < 40) {
       v = Math.round(v * 18.0182)
     }
@@ -129,13 +196,19 @@ export function parseCgmCsv(text: string): CsvImportResult {
     (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
   )
 
-  const source = headers.some((h) => /dexcom/i.test(h))
+  // Vendor names rarely appear in the header row, so fall back to telling
+  // columns: Dexcom ships "Transmitter Time", LibreView ships historic/scan
+  // glucose columns, etc.
+  const headerText = headers.join(" ")
+  const source = /dexcom|transmitter time|event subtype/.test(headerText)
     ? "Dexcom"
-    : headers.some((h) => /libre/i.test(h))
+    : /libre|historic glucose|scan glucose/.test(headerText)
       ? "FreeStyle Libre"
-      : headers.some((h) => /accu.?chek/i.test(h))
+      : /accu.?chek|smart pix/.test(headerText)
         ? "Accu-Chek"
-        : "Generic CGM/meter"
+        : /onetouch|verio/.test(headerText)
+          ? "OneTouch"
+          : "Generic CGM/meter"
 
   return { ok: true, readings, source, skipped }
 }

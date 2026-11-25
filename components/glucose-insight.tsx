@@ -49,14 +49,26 @@ export function GlucoseInsightSection({
 
     const recentMeals = meals.slice(0, 10).map((m) => ({
       name: m.meal_name,
-      time: m.time,
+      time: m.timestamp
+        ? new Date(m.timestamp).toLocaleString([], {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          })
+        : m.time,
       carbs_g: m.total_net_carbs_g,
       glycemic_load: m.glycemic_load,
     }))
 
     const readingData = readings.map((r) => ({
       value: r.value,
-      time: new Date(r.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      time: new Date(r.timestamp).toLocaleString([], {
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }),
       note: r.note,
     }))
 

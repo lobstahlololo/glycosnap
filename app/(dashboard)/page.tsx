@@ -15,7 +15,7 @@ export default function NewEntryPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Today&apos;s entry"
+        eyebrow="Today's entry"
         title="What did you eat?"
         description="Snap a photo or describe your meal. GlycoSnap gently estimates carbs, protein, fat, and blood-sugar impact in seconds."
       />
@@ -30,7 +30,7 @@ export default function NewEntryPage() {
         <MealAnalyzer onAnalyzed={handleAnalyzed} />
         <div className="flex flex-col gap-6">
           {latest ? (
-            <ResultCard data={latest} />
+            <ResultCard key={latest.id} data={latest} />
           ) : (
             <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-border bg-card/50 p-10 text-center">
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-secondary text-primary">

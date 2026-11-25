@@ -54,8 +54,11 @@ export function ReportModal({
 
   const recentMeals = useMemo(
     () =>
-      meals.slice(0, 12), // simple "recent" — meal logs don't have a date
-    [meals],
+      meals
+        // Older saved meals predate timestamps; keep those rather than hide them.
+        .filter((m) => !m.timestamp || new Date(m.timestamp).getTime() >= start.getTime())
+        .slice(0, 12),
+    [meals, periodDays],
   )
 
   const stats = computeA1cStats(readings, diabetesType, periodDays)
@@ -68,15 +71,15 @@ export function ReportModal({
     }
     if (stats.timeInRange >= 80) {
       setGlucoseInsightSummary(
-        `Strong control this period — ${Math.round(stats.timeInRange)}% of readings fell within your ${target.low}–${target.high}&nbsp;mg/dL target range (${profile.shortLabel}).`,
+        `Strong control this period — ${Math.round(stats.timeInRange)}% of readings fell within your ${target.low}–${target.high} mg/dL target range (${profile.shortLabel}).`,
       )
     } else if (stats.timeInRange >= 60) {
       setGlucoseInsightSummary(
-        `Moderate time-in-range (${Math.round(stats.timeInRange)}%) — a few readings ${stats.timeBelow > stats.timeAbove ? "below" : "above"} the ${target.low}–${target.high}&nbsp;mg/dL band would be worth discussing.`,
+        `Moderate time-in-range (${Math.round(stats.timeInRange)}%) — a few readings ${stats.timeBelow > stats.timeAbove ? "below" : "above"} the ${target.low}–${target.high} mg/dL band would be worth discussing.`,
       )
     } else {
       setGlucoseInsightSummary(
-        `Time-in-range is at ${Math.round(stats.timeInRange)}% — most readings are outside the ${target.low}–${target.high}&nbsp;mg/dL band. Worth a conversation with your care team.`,
+        `Time-in-range is at ${Math.round(stats.timeInRange)}% — most readings are outside the ${target.low}–${target.high} mg/dL band. Worth a conversation with your care team.`,
       )
     }
   }, [stats, recentReadings.length, target.low, target.high, profile.shortLabel])
@@ -295,12 +298,20 @@ export function ReportModal({
                   Recent Meals
                 </h2>
                 <ul className="mt-2 grid gap-1.5">
-                  {recentMeals.slice(0, 8).map((m, i) => (
+                  {recentMeals.slice(0, 8).map((m) => (
                     <li
-                      key={i}
+                      key={m.id}
                       className="flex flex-wrap items-center gap-2 rounded-xl bg-background px-3 py-2 text-xs"
                     >
                       <span className="font-semibold text-foreground">{m.meal_name}</span>
+                      {m.timestamp ? (
+                        <span className="text-muted-foreground">
+                          {new Date(m.timestamp).toLocaleDateString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                          })}
+                        </span>
+                      ) : null}
                       <span className="tabular-nums text-muted-foreground">
                         {Math.round(m.total_calories)} kcal · {Math.round(m.total_net_carbs_g)}g carbs
                       </span>

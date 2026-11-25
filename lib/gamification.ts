@@ -15,28 +15,55 @@ export function pointsForLog(kind: LogKind): number {
 }
 
 /**
- * Compute the current consecutive-day streak from a list of ISO timestamps.
+ * Local calendar day key (YYYY-MM-DD).
+ *
+ * Streaks are a local-calendar concept, so we deliberately avoid
+ * `toISOString()` — it shifts to UTC and can put a late-evening log on
+ * "tomorrow" (or move midnight logs to the previous day) for users outside UTC.
+ */
+export function localDateKey(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, "0")
+  const day = String(date.getDate()).padStart(2, "0")
+  return `${year}-${month}-${day}`
+}
+
+/**
+ * Compute the current consecutive-day streak from a list of timestamps.
  * A "day" with at least 1 log counts toward the streak.
  *
  * If today has no logs yet, the streak still counts yesterday — so users
  * don't lose their long streak just because they haven't logged yet today.
+ * Any older gap ends the streak.
  */
 export function computeStreak(isoDates: string[]): number {
   if (isoDates.length === 0) return 0
-  const dates = new Set(isoDates.map((s) => s.slice(0, 10)))
-  let streak = 0
-  const today = new Date()
-  today.setHours(0, 0, 0, 0)
-  for (let d = new Date(today); streak < 365; d.setDate(d.getDate() - 1)) {
-    const key = d.toISOString().slice(0, 10)
-    if (dates.has(key)) {
-      streak++
-    } else if (streak === 0) {
-      // Skip today if no log yet — start counting from yesterday
+
+  const dates = new Set<string>()
+  for (const value of isoDates) {
+    const parsed = new Date(value)
+    if (Number.isNaN(parsed.getTime())) {
+      // Already a date key (or unparseable) — keep the first 10 chars as a
+      // best-effort fallback instead of throwing the whole entry away.
+      if (value.length >= 10) dates.add(value.slice(0, 10))
       continue
-    } else {
-      break
     }
+    dates.add(localDateKey(parsed))
+  }
+  if (dates.size === 0) return 0
+
+  const cursor = new Date()
+  cursor.setHours(0, 0, 0, 0)
+
+  // Today is allowed to be empty; every other missing day breaks the streak.
+  if (!dates.has(localDateKey(cursor))) {
+    cursor.setDate(cursor.getDate() - 1)
+  }
+
+  let streak = 0
+  while (streak < 365 && dates.has(localDateKey(cursor))) {
+    streak++
+    cursor.setDate(cursor.getDate() - 1)
   }
   return streak
 }

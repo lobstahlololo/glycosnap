@@ -1,4 +1,5 @@
-import heic2any from "heic2any"
+// heic2any is imported lazily inside convertHeicToJpeg so its (large) decoder
+// is never loaded while the feature flag is off — and never evaluated during SSR.
 
 /**
  * HEIC support switch.
@@ -38,6 +39,7 @@ export const HEIC_REJECTION_MESSAGE =
  * Only called while HEIC_CONVERSION_ENABLED is true.
  */
 export async function convertHeicToJpeg(file: File): Promise<File> {
+  const { default: heic2any } = await import("heic2any")
   const result = await heic2any({ blob: file, toType: "image/jpeg", quality: 0.9 })
   const blob = Array.isArray(result) ? result[0] : result
   const baseName = file.name.replace(/\.(heic|heif)$/i, "")

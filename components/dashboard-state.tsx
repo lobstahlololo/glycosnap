@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react"
@@ -21,8 +22,10 @@ import type { LoggedMeal } from "@/components/history-log"
 import {
   computeStreak,
   dailyStreakBonus,
+  localDateKey,
   pointsForLog,
   unlockedBadgeIds,
+  type Ctx,
 } from "@/lib/gamification"
 
 /**
@@ -58,11 +61,6 @@ type DashboardContextValue = {
 
 const DashboardContext = createContext<DashboardContextValue | null>(null)
 
-/** Today's date key (YYYY-MM-DD) — matches how computeStreak slices timestamps. */
-function dateKey(): string {
-  return new Date().toISOString().slice(0, 10)
-}
-
 function loadLogs(): LogsState {
   if (typeof window === "undefined") return { meals: [], readings: [] }
   try {
@@ -92,10 +90,16 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [editProfileOpen, setEditProfileOpen] = useState(false)
 
+  // Mirror logs in a ref so rapid events (e.g. two saves in one tick) always
+  // build on the latest array and never double-apply gamification.
+  const logsRef = useRef<LogsState>({ meals: [], readings: [] })
+
   // Hydrate exactly once on mount (avoids React 19 SSR hydration mismatches)
   useEffect(() => {
+    const loaded = loadLogs()
     setPersistedState(loadPersistedState())
-    setLogs(loadLogs())
+    setLogs(loaded)
+    logsRef.current = loaded
     setIsMounted(true)
   }, [])
 
@@ -120,41 +124,58 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
     [],
   )
 
+  const commitLogs = useCallback((next: LogsState) => {
+    logsRef.current = next
+    setLogs(next)
+  }, [])
+
   /**
-   * Apply gamification *synchronously* against the post-update log arrays.
-   * This runs once per user-initiated event — including bulk CSV import —
-   * so 5,000 imported readings still produce a single badge evaluation.
+   * Pure gamification calculation for a post-update log snapshot.
+   *
+   * It takes the previous persisted state as an argument rather than reading
+   * it from a closure, so callers can safely run it inside a state updater
+   * (no side effects, no stale points) and React StrictMode's double-invoked
+   * updaters can't award points twice.
    */
   const advanceGamification = useCallback(
     (
       kind: "meal" | "reading" | "csv",
       count: number,
       newLogs: LogsState,
+      prev: PersistedState,
     ): Partial<PersistedState> => {
+      if (count <= 0) return {}
+
       const basePoints = pointsForLog(kind === "csv" ? "reading" : kind) * count
-      const streak = computeStreak(newLogs.readings.map((r) => r.timestamp))
-      const ctx = {
+      // Meals count toward the daily streak too — not just fingersticks.
+      const activityDates = [
+        ...newLogs.readings.map((r) => r.timestamp),
+        ...newLogs.meals.map((m) => m.timestamp).filter((t): t is string => Boolean(t)),
+      ]
+      const streak = computeStreak(activityDates)
+      const ctx: Ctx = {
         readings: newLogs.readings,
         meals: newLogs.meals.length,
         streak,
-        diabetesType: persisted.profile.diabetesType,
+        diabetesType: prev.profile.diabetesType,
       }
+
       // Streak bonus: +10 at 3 days, +25 at 7, +50 at 30 — granted at most
       // once per day so re-logging can't farm it.
-      const today = dateKey()
+      const today = localDateKey(new Date())
       const bonus = dailyStreakBonus(streak)
-      const bonusEarned = bonus > 0 && persisted.gamification.lastStreakBonusDate !== today
+      const bonusEarned = bonus > 0 && prev.gamification.lastStreakBonusDate !== today
+
       return {
         gamification: {
-          points:
-            persisted.gamification.points + basePoints + (bonusEarned ? bonus : 0),
+          points: prev.gamification.points + basePoints + (bonusEarned ? bonus : 0),
           unlockedBadges: unlockedBadgeIds(ctx),
-          lastStreakBonusDate: bonusEarned ? today : persisted.gamification.lastStreakBonusDate,
-          lastInsightDate: persisted.gamification.lastInsightDate,
+          lastStreakBonusDate: bonusEarned ? today : prev.gamification.lastStreakBonusDate,
+          lastInsightDate: prev.gamification.lastInsightDate,
         },
       }
     },
-    [persisted],
+    [],
   )
 
   /**
@@ -163,7 +184,7 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
    */
   const awardInsightPoints = useCallback(() => {
     setPersistedState((p) => {
-      const today = dateKey()
+      const today = localDateKey(new Date())
       if (p.gamification.lastInsightDate === today) return p
       return {
         ...p,
@@ -178,73 +199,74 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
 
   const handleAnalyzed = useCallback(
     (data: MealAnalysis) => {
-      setLogs((prev) => {
-        const newMeal: LoggedMeal = {
-          ...data,
-          id: crypto.randomUUID(),
-          time: new Date().toLocaleTimeString([], {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-        }
-        const next: LogsState = {
-          readings: prev.readings,
-          meals: [newMeal, ...prev.meals],
-        }
-        setPersistedState((p) => ({
-          ...p,
-          ...advanceGamification("meal", 1, next),
-        }))
-        return next
-      })
+      const prev = logsRef.current
+      const now = new Date()
+      const newMeal: LoggedMeal = {
+        ...data,
+        id: crypto.randomUUID(),
+        time: now.toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        // Full timestamp lets the chart place meals on the correct day.
+        timestamp: now.toISOString(),
+      }
+      const next: LogsState = {
+        readings: prev.readings,
+        meals: [newMeal, ...prev.meals],
+      }
+      commitLogs(next)
+      setPersistedState((p) => ({
+        ...p,
+        ...advanceGamification("meal", 1, next, p),
+      }))
     },
-    [advanceGamification],
+    [advanceGamification, commitLogs],
   )
 
   const handleBloodSugarAdd = useCallback(
     (reading: BloodSugarReading) => {
-      setLogs((prev) => {
-        const nextReadings = [reading, ...prev.readings].sort(
-          (a, b) =>
-            new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-        )
-        const next: LogsState = { meals: prev.meals, readings: nextReadings }
-        setPersistedState((p) => ({
-          ...p,
-          ...advanceGamification("reading", 1, next),
-        }))
-        return next
-      })
+      const prev = logsRef.current
+      const nextReadings = [reading, ...prev.readings].sort(
+        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+      )
+      const next: LogsState = { meals: prev.meals, readings: nextReadings }
+      commitLogs(next)
+      setPersistedState((p) => ({
+        ...p,
+        ...advanceGamification("reading", 1, next, p),
+      }))
     },
-    [advanceGamification],
+    [advanceGamification, commitLogs],
   )
 
   const handleCsvImport = useCallback(
     (importedReadings: BloodSugarReading[]) => {
-      setLogs((prev) => {
-        // De-dupe by timestamp+value, sort newest-first, then evaluate once.
-        const seen = new Set<string>()
-        const merged: BloodSugarReading[] = []
-        for (const r of [...importedReadings, ...prev.readings]) {
-          const key = `${r.timestamp}|${r.value}`
-          if (!seen.has(key)) {
-            seen.add(key)
-            merged.push(r)
-          }
+      const prev = logsRef.current
+      // De-dupe by timestamp+value, sort newest-first, then evaluate once.
+      const seen = new Set<string>()
+      const merged: BloodSugarReading[] = []
+      for (const r of [...importedReadings, ...prev.readings]) {
+        const key = `${r.timestamp}|${r.value}`
+        if (!seen.has(key)) {
+          seen.add(key)
+          merged.push(r)
         }
-        const nextReadings = merged.sort(
-          (a, b) =>
-            new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
-        )
-        const next: LogsState = { meals: prev.meals, readings: nextReadings }
-        setPersistedState((p) => ({
-          ...p,
-          ...advanceGamification("csv", importedReadings.length, next),
-        }))
-        return next
-      })
+      }
+      const nextReadings = merged.sort(
+        (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+      )
+      const next: LogsState = { meals: prev.meals, readings: nextReadings }
+      // Only newly-added readings earn points; re-importing the same file
+      // should be a no-op, not a points faucet.
+      const added = Math.max(0, nextReadings.length - prev.readings.length)
+      commitLogs(next)
+      setPersistedState((p) => ({
+        ...p,
+        ...advanceGamification("csv", added, next, p),
+      }))
     },
-    [advanceGamification],
+    [advanceGamification, commitLogs],
   )
 
   const value = useMemo<DashboardContextValue>(

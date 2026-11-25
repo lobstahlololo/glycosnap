@@ -14,7 +14,7 @@ export default function InsightsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Insights &amp; Trends"
+        eyebrow="Insights & Trends"
         title="What your numbers are telling you"
         description="Recent readings plus an AI-powered summary of patterns between your meals and blood sugar response."
       />
@@ -71,7 +71,9 @@ export default function InsightsPage() {
                       </div>
                     </div>
                     <span className="text-xs text-muted-foreground">
-                      {new Date(r.timestamp).toLocaleTimeString([], {
+                      {new Date(r.timestamp).toLocaleString([], {
+                        month: "short",
+                        day: "numeric",
                         hour: "2-digit",
                         minute: "2-digit",
                       })}

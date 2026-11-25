@@ -112,6 +112,16 @@ async function callGemini(
   return text ?? ""
 }
 
+/** Only fetch images this app uploaded to Vercel Blob (prevents SSRF). */
+function isVercelBlobUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === "https:" && parsed.hostname.endsWith(".blob.vercel-storage.com")
+  } catch {
+    return false
+  }
+}
+
 function stripToJson(text: string): string {
   let t = text.trim()
   if (t.startsWith("```")) {
@@ -164,7 +174,11 @@ export async function analyzeMealAction(payload: {
 
       if (hasBlobUrl) {
         // Download from Vercel Blob (used on Vercel deployment)
-        const imageResp = await fetch(payload.imageUrl!)
+        const imageUrl = payload.imageUrl as string
+        if (!isVercelBlobUrl(imageUrl)) {
+          return { ok: false, error: "Invalid image URL." }
+        }
+        const imageResp = await fetch(imageUrl)
         if (!imageResp.ok) {
           return { ok: false, error: "Failed to fetch uploaded image." }
         }
@@ -172,6 +186,9 @@ export async function analyzeMealAction(payload: {
         base64 = imageBuffer.toString("base64")
       } else {
         // Use base64 directly (fallback for preview/dev)
+        if (payload.imageBase64!.length > 12 * 1024 * 1024) {
+          return { ok: false, error: "Image is too large to analyze. Try a smaller photo." }
+        }
         base64 = payload.imageBase64!
       }
 
@@ -235,7 +252,7 @@ export async function getGlucoseInsightAction(
   }
 
   try {
-    const readingsSummary = readings
+    const readingsSummary = readings.slice(0, 300)
       .map((r) => `${r.time} — ${r.value} mg/dL${r.note ? ` (${r.note})` : ""}`)
       .join("\n")
 
@@ -243,7 +260,7 @@ export async function getGlucoseInsightAction(
       .map((m) => `${m.time} — ${m.name} (${m.carbs_g}g carbs, glycemic load: ${m.glycemic_load})`)
       .join("\n")
 
-    const prompt = `Here is the user's blood sugar data for today:\n\nBlood Sugar Readings:\n${readingsSummary || "No readings logged yet."}\n\nMeals Consumed:\n${mealsSummary || "No meals logged."}\n\nProvide personalized diabetes management insights based on this data.`
+    const prompt = `Here is the user's recent blood sugar data:\n\nBlood Sugar Readings:\n${readingsSummary || "No readings logged yet."}\n\nMeals Consumed:\n${mealsSummary || "No meals logged."}\n\nProvide personalized diabetes management insights based on this data.`
 
     const raw = await callGemini(apiKey, [{ text: prompt }], GLUCOSE_SYSTEM_INSTRUCTION, 0.4)
 

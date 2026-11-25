@@ -2,7 +2,12 @@ import { History } from "lucide-react"
 import type { MealAnalysis } from "@/app/actions"
 import { GlycemicBadge } from "@/components/glycemic-badge"
 
-export type LoggedMeal = MealAnalysis & { id: string; time: string }
+export type LoggedMeal = MealAnalysis & {
+  id: string
+  time: string
+  /** Full ISO timestamp of when the meal was logged (older saved meals may lack it). */
+  timestamp?: string
+}
 
 export function HistoryLog({ meals }: { meals: LoggedMeal[] }) {
   const totalCarbs = meals.reduce((sum, m) => sum + m.total_net_carbs_g, 0)
@@ -42,7 +47,11 @@ export function HistoryLog({ meals }: { meals: LoggedMeal[] }) {
             >
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium text-foreground">{meal.meal_name}</p>
-                <p className="text-xs text-muted-foreground">{meal.time}</p>
+                <p className="text-xs text-muted-foreground">
+                  {meal.timestamp
+                    ? `${new Date(meal.timestamp).toLocaleDateString([], { month: "short", day: "numeric" })} · ${meal.time}`
+                    : meal.time}
+                </p>
               </div>
               <div className="flex items-center gap-4 text-sm tabular-nums text-muted-foreground">
                 <span>
