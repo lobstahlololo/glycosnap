@@ -5,8 +5,6 @@ import { ArrowRight, ImagePlus, Loader2, Upload, X } from "lucide-react"
 import { upload } from "@vercel/blob/client"
 import { analyzeMealAction, type MealAnalysis } from "@/app/actions"
 import {
-  HEIC_CONVERSION_ENABLED,
-  HEIC_REJECTION_MESSAGE,
   IMAGE_ACCEPT,
   convertHeicToJpeg,
   isHeicFile,
@@ -21,6 +19,7 @@ export function MealAnalyzer({
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
+  const [converting, setConverting] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -36,22 +35,21 @@ export function MealAnalyzer({
       return
     }
 
-    // HEIC/HEIF handling is gated by HEIC_CONVERSION_ENABLED in @/lib/heic.
+    // Convert HEIC/HEIF in the browser so preview, upload, and analysis all
+    // work with the JPEG the rest of the pipeline expects.
     if (isHeicFile(selected)) {
-      if (!HEIC_CONVERSION_ENABLED) {
-        // Flag is off: HEIC is not accepted anywhere in the app.
-        setError(HEIC_REJECTION_MESSAGE)
-        setFile(null)
-        return
-      }
-      // Flag is on: convert to JPEG in the browser so preview + upload work.
+      setConverting(true)
       try {
         const converted = await convertHeicToJpeg(selected)
         setFile(converted)
         setPreview(URL.createObjectURL(converted))
       } catch {
-        setError("Couldn't convert this HEIC photo — try a JPG instead.")
+        setError(
+          "Couldn't convert this HEIC photo. In Photos, share or export it as a JPG and try again.",
+        )
         setFile(null)
+      } finally {
+        setConverting(false)
       }
       return
     }
@@ -195,7 +193,7 @@ export function MealAnalyzer({
             <ImagePlus className="h-8 w-8 text-primary" aria-hidden="true" />
             <span className="text-sm font-medium text-foreground">Upload a meal photo</span>
             <span className="text-xs text-muted-foreground">
-              {HEIC_CONVERSION_ENABLED ? "PNG, JPG, or HEIC — tap to browse" : "PNG, JPG, or WebP — tap to browse"}
+              PNG, JPG, WebP, or HEIC — tap to browse
             </span>
           </label>
         )}
@@ -227,15 +225,17 @@ export function MealAnalyzer({
 
       <button
         type="submit"
-        disabled={loading}
+        disabled={loading || converting}
         className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-primary px-4 py-3.5 text-base font-semibold text-primary-foreground shadow-sm transition hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-60"
       >
-        {loading ? (
+        {loading || converting ? (
           <>
             <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-            {uploadProgress > 0 && uploadProgress < 100
-              ? `Uploading ${uploadProgress}%…`
-              : "Analyzing meal…"}
+            {converting
+              ? "Converting HEIC…"
+              : uploadProgress > 0 && uploadProgress < 100
+                ? `Uploading ${uploadProgress}%…`
+                : "Analyzing meal…"}
           </>
         ) : (
           <>
